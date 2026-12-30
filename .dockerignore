@@ -1,0 +1,9 @@
+.git
+.env
+.vscode
+__pycache__
+all_json
+allCricketMatches.db
+*.so
+Python Core
+.DS_Store
