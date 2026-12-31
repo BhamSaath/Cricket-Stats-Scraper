@@ -1,6 +1,13 @@
-allCricketMatches.db
+*.db
+*.db-wal
+*.db-shm
 .env
+.env.*
 *.so
 __pycache__/
+*.pyc
+venv/
+.venv/
 .vscode/
 .DS_Store
+all_json/

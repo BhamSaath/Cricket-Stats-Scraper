@@ -1,9 +1,17 @@
 .git
 .env
+.env.*
 .vscode
-__pycache__
+**/__pycache__
+**/*.pyc
+venv
+.venv
 all_json
-allCricketMatches.db
+*.db
+*.db-wal
+*.db-shm
 *.so
 Python Core
+CPP Core
+bindings.cpp
 .DS_Store

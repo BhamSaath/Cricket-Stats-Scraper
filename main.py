@@ -1,18 +1,66 @@
+import os
+import sys
+import csv
+import json
 import string
+from types import SimpleNamespace
 from dotenv import load_dotenv
 load_dotenv()
-import sys
-import json
-import sqlite3
-import csv
-#print("importing statsPVP")
-import statsPVP
-#print("imported")
+
+import libsql_client
 import google.genai as genai
-import os
+
 api_key = os.getenv("GEMINI_API_KEY")
 client = genai.Client(api_key=api_key)
 
+def _q(sql, params):
+    url = os.getenv("TURSO_DATABASE_URL").replace("libsql://", "https://", 1)
+    c = libsql_client.create_client_sync(url=url, auth_token=os.getenv("TURSO_AUTH_TOKEN"))
+    try:
+        return c.execute(sql, params).rows
+    finally:
+        c.close()
+
+class statsPVP:
+    @staticmethod
+    def queryPVP(batter_id, bowler_id):
+        rows = {r[0]: r[1:] for r in _q("""
+            SELECT CASE WHEN matchType IN ('Test','MDM') THEN 'Test' WHEN matchType IN ('ODI','ODM') THEN 'ODI' WHEN matchType IN ('T20','IT20') THEN 'T20' END AS fmt,
+                   COUNT(DISTINCT match_id), COALESCE(SUM(runs_batter),0), COUNT(*), COALESCE(SUM(extras),0),
+                   COALESCE(SUM(CASE WHEN runs_batter=4 THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN runs_batter=6 THEN 1 ELSE 0 END),0),
+                   COALESCE(SUM(CASE WHEN wicket_kind IS NOT NULL THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN wicket_kind='bowled' THEN 1 ELSE 0 END),0),
+                   COALESCE(SUM(CASE WHEN wicket_kind='lbw' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN wicket_kind='caught' THEN 1 ELSE 0 END),0)
+            FROM deliveries WHERE batter_ID=? AND bowler_ID=? GROUP BY fmt
+        """, [batter_id, bowler_id])}
+        out = []
+        for fmt in ("Test", "ODI", "T20"):
+            m, r, b, e, f4, f6, w, bo, lbw, ca = rows.get(fmt, (0,)*10)
+            out.append(SimpleNamespace(totalMatchesPlayed=m, totalRuns=r, totalBallsFaced=b, totalOversBowled=b//6, extraRuns=e, totalFours=f4, totalSixes=f6, totalWickets=w, totalBowledOuts=bo, totalLBWs=lbw, totalCatchOuts=ca, totalStrikeRate=(r/b*100) if b else 0.0, totalAverage=(r/w) if w else 0.0, economy=((r+e)/(b/6.0)) if b else 0.0))
+        return out
+
+    @staticmethod
+    def queryPVG(player_id, venue):
+        bat = {r[0]: r[1:] for r in _q("""
+            SELECT CASE WHEN matchType IN ('Test','MDM') THEN 'Test' WHEN matchType IN ('ODI','ODM') THEN 'ODI' WHEN matchType IN ('T20','IT20') THEN 'T20' END AS fmt,
+                   COUNT(DISTINCT match_id), COALESCE(SUM(runs_batter),0), COUNT(*),
+                   COALESCE(SUM(CASE WHEN runs_batter=4 THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN runs_batter=6 THEN 1 ELSE 0 END),0),
+                   COALESCE(SUM(CASE WHEN wicket_kind='bowled' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN wicket_kind='lbw' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN wicket_kind='caught' THEN 1 ELSE 0 END),0)
+            FROM deliveries WHERE batter_ID=? AND matchVenue LIKE ? GROUP BY fmt
+        """, [player_id, venue])}
+        bowl = {r[0]: r[1:] for r in _q("""
+            SELECT CASE WHEN matchType IN ('Test','MDM') THEN 'Test' WHEN matchType IN ('ODI','ODM') THEN 'ODI' WHEN matchType IN ('T20','IT20') THEN 'T20' END AS fmt,
+                   COUNT(DISTINCT match_id), COALESCE(SUM(runs_batter),0), COALESCE(SUM(extras),0), COUNT(*),
+                   COALESCE(SUM(CASE WHEN wicket_kind IS NOT NULL THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN wicket_kind='bowled' THEN 1 ELSE 0 END),0),
+                   COALESCE(SUM(CASE WHEN wicket_kind='lbw' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN wicket_kind='caught' THEN 1 ELSE 0 END),0)
+            FROM deliveries WHERE bowler_ID=? AND matchVenue LIKE ? GROUP BY fmt
+        """, [player_id, venue])}
+        def mk_bat(f):
+            m, r, b, f4, f6, bo, lbw, ca = bat.get(f, (0,)*8); d = bo+lbw+ca
+            return SimpleNamespace(totalMatchesPlayed=m, totalRuns=r, totalBallsFaced=b, totalFours=f4, totalSixes=f6, totalDismissals=d, totalBowledOuts=bo, totalLBWs=lbw, totalCatchOuts=ca, totalStrikeRate=(r/b*100) if b else 0.0, totalAverage=(r/d) if d else 0.0)
+        def mk_bowl(f):
+            m, rc, e, b, w, bo, lbw, ca = bowl.get(f, (0,)*8); ov = b//6
+            return SimpleNamespace(totalMatchesPlayed=m, totalOversBowled=ov, totalRunsConceded=rc, totalWickets=w, extraRuns=e, totalBowledOuts=bo, totalLBWs=lbw, totalCatchOuts=ca, economy=((rc+e)/ov) if ov else 0.0)
+        return SimpleNamespace(battingTest=mk_bat("Test"), battingODI=mk_bat("ODI"), battingT20=mk_bat("T20"), bowlingTest=mk_bowl("Test"), bowlingODI=mk_bowl("ODI"), bowlingT20=mk_bowl("T20"))
 def promptFilter(prompt):
     fillerWords = {
     "vs", "v", "versus", "against", "at", "in", "on", "play", "plays", 
