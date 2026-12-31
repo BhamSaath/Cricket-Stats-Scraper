@@ -1,14 +1,18 @@
 import string
+from dotenv import load_dotenv
+load_dotenv()
 import sys
+import json
 import sqlite3
 import csv
-sys.path.append('/Users/saathwikbhamidipaty/Cricket-Stats-Scraper')
 #print("importing statsPVP")
 import statsPVP
 #print("imported")
 import google.genai as genai
 import os
-api_key = os.environ.get("GEMINI_API_KEY")
+api_key = os.getenv("GEMINI_API_KEY")
+client = genai.Client(api_key=api_key)
+
 def promptFilter(prompt):
     fillerWords = {
     "vs", "v", "versus", "against", "at", "in", "on", "play", "plays", 
@@ -30,10 +34,9 @@ def promptFilter(prompt):
             names.append(cleanWord)
     return names
     
-def main():
+def processQuery(inputText):
     
-    print("Welcome to AI Matchup Engine for Cricket")
-    prompt = input("Enter the statistic or cricket insight you want: ")
+    prompt = inputText
     names = promptFilter(prompt)
     namesFound = []
     batterName = "" 
@@ -85,7 +88,6 @@ def main():
     Database Names: {", ".join(namesFound)}
     Database Grounds: {", ".join(groundsFound)}
     """
-    client = genai.Client(api_key=api_key)
     response = client.models.generate_content(model="gemini-3.1-flash-lite", contents=router_prompt) 
 
     modeResponse = response.text.split("|")
@@ -104,28 +106,35 @@ def main():
                     bowlerName = row[1]
 
         pvpResult = statsPVP.queryPVP(batterID,bowlerID)
-        print("\n" + "="*110)
-        print(f"{'CRICKET MATCHUP STATISTICS: BATTER vs BOWLER':^110}")
-        print("="*110)
-        print(f"{'--- BATTING PERFORMANCE ---':^110}")
-        print(f"{'Format':<8} | {'Matches':<8} | {'Runs':<6} | {'Balls':<6} | {'SR':<8} | {'Avg':<8} | {'4s':<4} | {'6s':<4} | {'Wkts':<6} | {'Bowled':<6} | {'LBW':<4} | {'Caught':<6}")
-        print("-" * 110)
-
         formats = ["Test", "ODI", "T20"]
+        batting = {}
+        bowling = {}
         for i, stats in enumerate(pvpResult):
             fmt_name = formats[i]
-            print(f"{fmt_name:<8} | {stats.totalMatchesPlayed:<8} | {stats.totalRuns:<6} | {stats.totalBallsFaced:<6} | {stats.totalStrikeRate:<8.2f} | {stats.totalAverage:<8.2f} | {stats.totalFours:<4} | {stats.totalSixes:<4} | {stats.totalWickets:<6} | {stats.totalBowledOuts:<6} | {stats.totalLBWs:<4} | {stats.totalCatchOuts:<6}")
-
-        print("-" * 110)
-        print(f"{'--- BOWLING PERFORMANCE ---':^110}")
-        print(f"{'Format':<8} | {'Matches':<8} | {'Overs':<6} | {'Runs':<6} | {'Wkts':<6} | {'Econ':<8} | {'Extras':<6} | {'Bowled':<6} | {'LBW':<4} | {'Caught':<6}")
-        print("-" * 110)
-
-        for i, stats in enumerate(pvpResult):
-            fmt_name = formats[i]
-            print(f"{fmt_name:<8} | {stats.totalMatchesPlayed:<8} | {stats.totalOversBowled:<6} | {stats.totalRuns:<6} | {stats.totalWickets:<6} | {stats.economy:<8.2f} | {stats.extraRuns:<6} | {stats.totalBowledOuts:<6} | {stats.totalLBWs:<4} | {stats.totalCatchOuts:<6}")
-
-        print("="*110)
+            batting[fmt_name] = {
+                "matches": stats.totalMatchesPlayed,
+                "runs": stats.totalRuns,
+                "balls": stats.totalBallsFaced,
+                "strike_rate": round(stats.totalStrikeRate, 2),
+                "average": round(stats.totalAverage, 2),
+                "fours": stats.totalFours,
+                "sixes": stats.totalSixes,
+                "wickets": stats.totalWickets,
+                "bowled": stats.totalBowledOuts,
+                "lbw": stats.totalLBWs,
+                "caught": stats.totalCatchOuts
+            }
+            bowling[fmt_name] = {
+                "matches": stats.totalMatchesPlayed,
+                "overs": stats.totalOversBowled,
+                "runs": stats.totalRuns,
+                "wickets": stats.totalWickets,
+                "economy": round(stats.economy, 2),
+                "extras": stats.extraRuns,
+                "bowled": stats.totalBowledOuts,
+                "lbw": stats.totalLBWs,
+                "caught": stats.totalCatchOuts
+            }
         prompt = f"""You are a cricket analyst. Summarize the following head-to-head stats between batter {batterName} and bowler {bowlerName} in natural language, like a professional commentator would:
 
 
@@ -196,9 +205,15 @@ def main():
 
 
    Keep every bullet to one sentence."""
-        client = genai.Client(api_key=api_key)
         pvpResponse = client.models.generate_content(model="gemini-3.1-flash-lite", contents=prompt)
-        print(pvpResponse.text)
+        return {
+         "mode": "PVP",
+         "batter": batterName,
+         "bowler": bowlerName,
+         "batting": batting,
+         "bowling": bowling,
+         "summary": pvpResponse.text
+     }
 
     elif("PVG" in modeResponse[0]):
          playerID = modeResponse[1].strip()
@@ -221,34 +236,43 @@ def main():
                     break
         
          if not venueName:
-            print("Venue not found")
+            return {"mode": "ERROR", "message": "Venue not found"}
 
          venueKey = findVenueKey(prompt,venueName)
 
          pvgResult = statsPVP.queryPVG(playerID, f"%{venueKey}%")
-         print("\n" + "="*85)
-         print("\n" + "="*95)
-         print(f"{'CRICKET GROUND STATISTICS: PLAYER AT VENUE':^95}")
-         print("="*95)
-         print(f"{'--- BATTING PERFORMANCE ---':^95}")
-         print(f"{'Format':<8} | {'Matches':<8} | {'Runs':<6} | {'Balls':<6} | {'SR':<8} | {'Avg':<8} | {'4s':<4} | {'6s':<4} | {'Dism':<6} | {'Bowled':<6} | {'LBW':<4} | {'Caught':<6}")
-         print("-" * 95)
-
          batting_stats = [pvgResult.battingTest, pvgResult.battingODI, pvgResult.battingT20]
-         formats = ["Test", "ODI", "T20"]
-         for i, stats in enumerate(batting_stats):
-            print(f"{formats[i]:<8} | {stats.totalMatchesPlayed:<8} | {stats.totalRuns:<6} | {stats.totalBallsFaced:<6} | {stats.totalStrikeRate:<8.2f} | {stats.totalAverage:<8.2f} | {stats.totalFours:<4} | {stats.totalSixes:<4} | {stats.totalDismissals:<6} | {stats.totalBowledOuts:<6} | {stats.totalLBWs:<4} | {stats.totalCatchOuts:<6}")
-
-         print("-" * 95)
-         print(f"{'--- BOWLING PERFORMANCE ---':^95}")
-         print(f"{'Format':<8} | {'Matches':<8} | {'Overs':<6} | {'Runs':<6} | {'Wkts':<6} | {'Econ':<8} | {'Extras':<6} | {'Bowled':<6} | {'LBW':<4} | {'Caught':<6}")
-         print("-" * 95)
-
          bowling_stats = [pvgResult.bowlingTest, pvgResult.bowlingODI, pvgResult.bowlingT20]
-         for i, stats in enumerate(bowling_stats):
-            print(f"{formats[i]:<8} | {stats.totalMatchesPlayed:<8} | {stats.totalOversBowled:<6} | {stats.totalRunsConceded:<6} | {stats.totalWickets:<6} | {stats.economy:<8.2f} | {stats.extraRuns:<6} | {stats.totalBowledOuts:<6} | {stats.totalLBWs:<4} | {stats.totalCatchOuts:<6}")
+         formats = ["Test", "ODI", "T20"]
+         batting = {}
+         bowling = {}
+         for i, stats in enumerate(batting_stats):
+            batting[formats[i]] = {
+                "matches": stats.totalMatchesPlayed,
+                "runs": stats.totalRuns,
+                "balls": stats.totalBallsFaced,
+                "strike_rate": round(stats.totalStrikeRate, 2),
+                "average": round(stats.totalAverage, 2),
+                "fours": stats.totalFours,
+                "sixes": stats.totalSixes,
+                "dismissals": stats.totalDismissals,
+                "bowled": stats.totalBowledOuts,
+                "lbw": stats.totalLBWs,
+                "caught": stats.totalCatchOuts
+            }
 
-         print("="*95)
+         for i, stats in enumerate(bowling_stats):
+            bowling[formats[i]] = {
+                "matches": stats.totalMatchesPlayed,
+                "overs": stats.totalOversBowled,
+                "runs_conceded": stats.totalRunsConceded,
+                "wickets": stats.totalWickets,
+                "economy": round(stats.economy, 2),
+                "extras": stats.extraRuns,
+                "bowled": stats.totalBowledOuts,
+                "lbw": stats.totalLBWs,
+                "caught": stats.totalCatchOuts
+            }
          pvg_prompt = f"""You are a cricket analyst. Summarize the following stats for {playerID} at {venueName} in natural language, like a professional commentator would.
 
          Write plain text for a terminal. No markdown symbols such as ** or #. Use exactly this structure:
@@ -273,9 +297,19 @@ def main():
          Keep every bullet to one sentence."""
 
          pvgResponse = client.models.generate_content(model="gemini-3.1-flash-lite", contents=pvg_prompt)
-         print(pvgResponse.text)
+         return {
+         "mode": "PVG",
+         "player": playerName,
+         "venue": venueName,
+         "batting": batting,
+         "bowling": bowling,
+         "summary": pvgResponse.text
+        }
     elif "OQ" in modeResponse[0]:
-        print(f"\n{modeResponse[1].strip()}")
+        return {
+         "mode": "OQ",
+         "summary": modeResponse[1].strip()
+     }
 def findVenueKey(prompt, venueName):
     promptWords = set(prompt.lower().split())
     venueWords = set(venueName.lower().replace(",", "").split())
@@ -286,4 +320,5 @@ def findVenueKey(prompt, venueName):
     return max(venueName.split(",")[0].split(), key=len)
      
 if __name__ == "__main__":
-           main()  
+    user_input = input("Enter the statistic or cricket insight you want: ")
+    print(json.dumps(processQuery(user_input), indent=2))
