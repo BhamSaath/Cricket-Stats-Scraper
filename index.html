@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cricket Stats</title>
+  <link rel="stylesheet" href="https://cdn.simplecss.org/simple.min.css">
+</head>
+<body>
+  <header>
+    <h1><a href="/">Cricket Stats</a></h1>
+    <p>Natural-language cricket analytics backed by 23,000+ Cricsheet matches.</p>
+  </header>
+
+  <main>
+    <form method="get" action="/">
+      <input type="text" name="prompt" value="__QUERY__" placeholder="e.g. Rohit vs Cummins" required autofocus>
+      <button type="submit">Run</button>
+    </form>
+    __RESULTS__
+  </main>
+
+  <footer>
+    <p><a href="/">Clear</a> &middot; <a href="/docs">API Docs</a> &middot; Styled with <a href="https://simplecss.org">Simple.css</a></p>
+  </footer>
+</body>
+</html>
